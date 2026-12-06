@@ -7,6 +7,7 @@
 # ============================================================
 
 import os
+import json
 import re
 import hashlib
 import requests
@@ -176,18 +177,63 @@ REG_LIMIT_PER_IP = 5          # регистраций с одного IP...
 REG_WINDOW_SEC = 3600         # ...за час
 _reg_hits = {}
 
+# Лимиты: bucket -> (сколько попыток, за сколько секунд)
+RATE_LIMITS = {
+    "reg":          (REG_LIMIT_PER_IP, REG_WINDOW_SEC),  # регистрации с одного IP
+    "forgot":       (REG_LIMIT_PER_IP, REG_WINDOW_SEC),  # сброс пароля с одного IP
+    "forgot_email": (3, REG_WINDOW_SEC),                 # сброс пароля на одну почту
+    "resend":       (5, REG_WINDOW_SEC),                 # повторное письмо с одного IP
+    "login_ip":     (20, 15 * 60),                       # неудачные входы с одного IP за 15 минут
+    "login_email":  (8, 15 * 60),                        # неудачные входы в один аккаунт за 15 минут
+}
+
 
 def client_ip():
-    # Render ставит настоящий IP посетителя первым в X-Forwarded-For
-    fwd = request.headers.get("X-Forwarded-For", "")
-    return (fwd.split(",")[0].strip() or request.remote_addr or "?")[:64]
+    """Настоящий IP посетителя.
+    Первое значение X-Forwarded-For присылает сам клиент — его легко подделать,
+    поэтому оно больше не используется. Render стоит за Cloudflare: заголовок
+    CF-Connecting-IP Cloudflare всегда перезаписывает сам. Если его нет — берём
+    ПОСЛЕДНЕЕ значение X-Forwarded-For: его дописал прокси Render, а не клиент."""
+    ip = (request.headers.get("CF-Connecting-IP") or "").strip()
+    if not ip:
+        parts = [x.strip() for x in request.headers.get("X-Forwarded-For", "").split(",") if x.strip()]
+        ip = parts[-1] if parts else ""
+    return (ip or request.remote_addr or "?")[:64]
+
+
+def _rate_hits(key, window, now):
+    return [t for t in _reg_hits.get(key, []) if now - t < window]
+
+
+def rate_blocked(value, bucket):
+    """Только проверка, без записи попытки (для входа считаем лишь неудачные)."""
+    limit, window = RATE_LIMITS[bucket]
+    now = datetime.now(timezone.utc).timestamp()
+    return len(_rate_hits(bucket + ":" + value, window, now)) >= limit
+
+
+def rate_hit(value, bucket):
+    _, window = RATE_LIMITS[bucket]
+    now = datetime.now(timezone.utc).timestamp()
+    key = bucket + ":" + value
+    hits = _rate_hits(key, window, now)
+    hits.append(now)
+    _reg_hits[key] = hits
+    if len(_reg_hits) > 5000:          # не даём словарю расти бесконечно
+        for k in list(_reg_hits)[:2500]:
+            _reg_hits.pop(k, None)
+
+
+def rate_reset(value, bucket):
+    _reg_hits.pop(bucket + ":" + value, None)
 
 
 def ip_rate_limited(ip, bucket="reg"):
+    limit, window = RATE_LIMITS.get(bucket, (REG_LIMIT_PER_IP, REG_WINDOW_SEC))
     now = datetime.now(timezone.utc).timestamp()
     key = bucket + ":" + ip
-    hits = [t for t in _reg_hits.get(key, []) if now - t < REG_WINDOW_SEC]
-    if len(hits) >= REG_LIMIT_PER_IP:
+    hits = _rate_hits(key, window, now)
+    if len(hits) >= limit:
         _reg_hits[key] = hits
         return True
     hits.append(now)
@@ -292,7 +338,7 @@ def register():
             return jsonify({"error": "Слишком много регистраций. Попробуй позже", "code": "rate_limit"}), 429
         if "weak" in low or "pwned" in low or "password" in low:
             return jsonify({"error": "Пароль слишком простой или уже утёк. Придумай другой", "code": "weak_password"}), 400
-        return jsonify({"error": msg}), 400
+        return jsonify({"error": "Не получилось создать аккаунт. Попробуй ещё раз"}), 400
 
 
 @app.route("/api/login", methods=["POST"])
@@ -304,6 +350,13 @@ def login():
     if not email or not password:
         return jsonify({"error": "Заполните все поля"}), 400
 
+    # Защита от перебора паролей: считаем неудачные входы и по IP, и по почте
+    # (лимит по почте работает, даже если IP меняют).
+    ip = client_ip()
+    if rate_blocked(ip, "login_ip") or rate_blocked(email, "login_email"):
+        return jsonify({"error": "Слишком много неудачных попыток входа. Подожди 15 минут или сбрось пароль",
+                        "code": "rate_limit"}), 429
+
     try:
         client = new_client()
         creds = {"email": email, "password": password}
@@ -311,6 +364,7 @@ def login():
         if opts:
             creds["options"] = opts
         response = client.auth.sign_in_with_password(creds)
+        rate_reset(email, "login_email")   # вошёл — счётчик неудачных попыток обнуляем
 
         user_name = ""
         try:
@@ -337,8 +391,12 @@ def login():
         if "captcha" in msg.lower():
             return jsonify({"error": "Проверка «я не робот» не прошла. Обнови страницу и попробуй ещё раз", "code": "captcha"}), 400
         if "invalid" in msg.lower() or "credentials" in msg.lower():
+            rate_hit(ip, "login_ip")
+            rate_hit(email, "login_email")
             return jsonify({"error": "Неверный email или пароль"}), 401
-        return jsonify({"error": msg}), 401
+        if "rate limit" in msg.lower() or "too many" in msg.lower():
+            return jsonify({"error": "Слишком много попыток. Попробуй позже", "code": "rate_limit"}), 429
+        return jsonify({"error": "Не получилось войти. Попробуй ещё раз"}), 401
 
 
 @app.route("/api/refresh", methods=["POST"])
@@ -384,6 +442,8 @@ def resend_confirmation():
     email = (data.get("email") or "").strip().lower()
     if not email:
         return jsonify({"error": "Email обязателен"}), 400
+    if ip_rate_limited(client_ip(), "resend"):
+        return jsonify({"error": "Слишком много запросов. Попробуй через час", "code": "rate_limit"}), 429
 
     try:
         params = {"type": "signup", "email": email}
@@ -395,7 +455,10 @@ def resend_confirmation():
     except Exception as e:
         print("=== RESEND ERROR ===")
         print(traceback.format_exc())
-        return jsonify({"error": str(e)}), 400
+        low = str(e).lower()
+        if "rate limit" in low or "security purposes" in low or "too many" in low:
+            return jsonify({"error": "Письмо уже отправлено недавно. Подожди минуту и попробуй снова", "code": "rate_limit"}), 429
+        return jsonify({"error": "Не получилось отправить письмо. Попробуй позже"}), 400
 
 
 # ============================================================
@@ -416,6 +479,8 @@ def forgot_password():
         return jsonify(ok), 200
     if ip_rate_limited(client_ip(), "forgot"):
         return jsonify({"error": "Слишком много запросов. Попробуй через час", "code": "rate_limit"}), 429
+    if ip_rate_limited(email, "forgot_email"):
+        return jsonify(ok), 200   # тот же ответ: не выдаём, что на эту почту уже слали
     try:
         r = requests.post(SUPABASE_URL.rstrip("/") + "/auth/v1/recover",
                           params={"redirect_to": SITE_URL},
@@ -552,7 +617,13 @@ def get_tests(user, client):
 def save_test(user, client):
     data = request.json or {}
     categories = data.get("categories") or {}
-    summary = (data.get("summary") or "").strip()
+    summary = str(data.get("summary") or "").strip()[:2000]
+
+    # Не даём записать в базу что угодно и сколько угодно
+    if not isinstance(categories, dict):
+        return jsonify({"error": "Неверный формат результата"}), 400
+    if len(json.dumps(categories, ensure_ascii=False)) > 50000:
+        return jsonify({"error": "Результат теста слишком большой"}), 413
 
     try:
         client.table("test_results").insert({
