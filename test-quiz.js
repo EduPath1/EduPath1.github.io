@@ -344,6 +344,10 @@
   function factsHtml(u) {
     const ui = UI(), s = summaryFor(u);
     if (!s) return `<div class="facts-later">${esc(ui.factsLater)}</div>`;
+    // уровень обучения проверен и не найден / ведёт партнёр — без фактов от других уровней
+    const st = s.levelStatus || (s.offered === false ? "no" : null);
+    if (st === "no" || st === "unknown") return `<div class="facts-later">${esc(st === "no" ? ui.levelNo : ui.levelNone)}</div>`;
+    if (st === "partner") return `<div class="facts-later">${esc(ui.levelPartner + (s.partnerName ? ": " + s.partnerName : ""))}</div>`;
     const short = v => v && v.length > 42 ? v.slice(0, 40) + "…" : v;
     const row = (label, v) => `<div><dt>${esc(label)}</dt><dd class="${v ? "" : "none"}">${esc(v || "—")}</dd></div>`;
     return `<dl class="card-facts">${row(ui.fApply, short(s.type))}${row(ui.fDeadline, s.nextDeadline && (s.nextDeadline.display || s.nextDeadline.date))}${row(ui.fTuition, short(s.tuition))}${row(ui.fAccept, s.acceptanceRate)}</dl>`;
@@ -385,14 +389,14 @@
     renderSaveBanner();
   }
   async function loadFacts() {
-    const deg = state.result.degree, cached = lsGet("sum:" + deg);
+    const deg = state.result.degree, cached = lsGet("sum2:" + deg);
     if (cached) { state.groups = cached; refreshFacts(); return; }
     try {
       const res = await fetch(SEARCH_API + "/catalog-status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ degree: deg }) });
       if (!res.ok) return;
       const data = await res.json();
       state.groups = data.groups || {};
-      lsSet("sum:" + deg, state.groups, 6 * 3600000);
+      lsSet("sum2:" + deg, state.groups, 6 * 3600000);
       refreshFacts();
     } catch (e) { console.warn("catalog-status", e.message); }
   }

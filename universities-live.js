@@ -141,9 +141,23 @@
     return Object.assign({}, s || {}, { nextDeadline: { date: d.date, display: d.date ? (d.approx ? "≈ " : "") + d.display : d.label, label: d.label, approx: d.approx, url: d.url } });
   };
 
+  // Статус уровня обучения у вуза: yes | no | unknown (не найден на сайте) | partner | unchecked
+  function levelOf(s, deg = state.degree) {
+    if (!s) return "unchecked";
+    if (s.levelStatus) return s.levelStatus;
+    if (s.offered === false) return "no";
+    return deg === "bachelor" ? "yes" : "unchecked";   // старые записи: для Foundation/магистратуры/PhD не доверяем
+  }
+  function levelCardNote(st, partnerName) {
+    const d = DEGREES[state.degree];
+    if (st === "no") return `<div class="not-offered">${esc(T("not_offered", { d }))}</div>`;
+    if (st === "unknown") return `<div class="not-offered">${esc(T("lvl_none_card", { d }))}</div>`;
+    if (st === "partner") return `<div class="not-offered">${esc(T("lvl_partner_card", { d, p: partnerName ? " " + partnerName : "" }))}</div>`;
+    return "";
+  }
   function factsHtml(u) {
-    const s = summaryFor(u);
-    if (s && s.offered === false) return `<div class="not-offered">${esc(T("not_offered", { d: DEGREES[state.degree] }))}</div>`;
+    const s = summaryFor(u), st = levelOf(s);
+    if (st !== "yes" && st !== "unchecked") return levelCardNote(st, s?.partnerName);
     const row = (label, v, title = "") => `<div${title ? ` title="${esc(title)}"` : ""}><dt>${label}</dt><dd class="${v ? "" : "none"}">${esc(v || "—")}</dd></div>`;
     const grp = u.countryCode ? GROUP_LABEL[groupOf(u.countryCode)] : null;
     const short = v => v && v.length > 42 ? v.slice(0, 40) + "…" : v;
@@ -164,6 +178,7 @@
         <h3>${esc(uni.name)}</h3><div class="card-location">📍 ${esc(uni.city || T("city_tbd"))}</div>
         ${opts.reason && uni.reason ? `<div class="card-reason">${esc(uni.reason)}</div>` : ""}
         ${opts.showMatch && uni.matchType ? `<span class="match-chip">${esc(matchLabel(uni.matchType))}</span>` : ""}
+        ${state.degree !== "bachelor" && uni.levelStatus === "unchecked" && levelOf(s) === "unchecked" ? `<div class="card-level-note">${esc(T("lvl_unchecked", { d: DEGREES[state.degree] }))}</div>` : ""}
         <div class="card-facts-wrap">${factsHtml(uni)}</div>
         <div class="card-foot">${siteHtml}<span>${esc(T("dossier"))}</span></div>`;
       card.querySelectorAll("a").forEach(a => a.addEventListener("click", e => e.stopPropagation()));
@@ -208,23 +223,24 @@
     renderCards(state.catalog, $("cardsTrack"), { empty: T("catalog_empty") });
   }
   async function loadSummary(force) {
-    const deg = state.degree, cached = !force && lsGet("sum:" + deg);
+    const deg = state.degree, cached = !force && lsGet("sum2:" + deg);
     if (cached) { state.groups = cached; refreshCardFacts(); return; }
     try {
       const data = await api("/catalog-status", { body: { degree: deg }, timeout: 20000 });
       if (deg !== state.degree) return;
       state.groups = data.groups || {};
-      lsSet("sum:" + deg, state.groups, LS_TTL.sum);
+      lsSet("sum2:" + deg, state.groups, LS_TTL.sum);
       refreshCardFacts();
     } catch (e) { console.warn("catalog-status", e.message); }
   }
   function rememberSummary(u, adm) {
     if (adm.degree !== state.degree) return;
     const entry = { name: u.name, type: adm.application?.type || null, nextDeadline: adm.application?.nextDeadline || null,
-      acceptanceRate: adm.acceptanceRate || null, tuition: adm.financial?.tuition || null, offered: adm.offered };
+      acceptanceRate: adm.acceptanceRate || null, tuition: adm.financial?.tuition || null, offered: adm.offered,
+      levelStatus: adm.levelStatus || null, partnerName: adm.partnerName || null };
     const g = state.groups[adm.group] = state.groups[adm.group] || {};
     g[norm(u.name)] = entry; if (u.id) g[u.id] = entry;
-    lsSet("sum:" + state.degree, state.groups, LS_TTL.sum); refreshCardFacts();
+    lsSet("sum2:" + state.degree, state.groups, LS_TTL.sum); refreshCardFacts();
   }
 
   /* ---------- подсказки поиска ---------- */
@@ -404,6 +420,22 @@
       $("retryAdm").addEventListener("click", () => loadAdmissions(state.selected, true));
       return;
     }
+    // Уровня нет / не найден на официальном сайте / ведёт партнёр — честно говорим об этом и не показываем чужие данные
+    const st = levelOf(a);
+    if (st === "no" || st === "unknown" || st === "partner") {
+      const d = DEGREES[state.degree], site = safeUrl(state.selected?.website), proof = safeUrl(a.levelSourceUrl);
+      const title = st === "partner" ? T("lvl_partner_title", { d, p: a.partnerName ? ": " + a.partnerName : "" }) : st === "no" ? T("lvl_no_title", { d }) : T("lvl_none_title", { d });
+      const text = st === "partner" ? T("lvl_partner_text") : T("lvl_none_text", { d });
+      set("admReq", `<div class="level-missing"><strong>${esc(title)}</strong><p>${esc(text)}</p>` +
+        `${proof ? `<a class="source-link" href="${esc(proof)}" target="_blank" rel="noopener noreferrer">${esc(T("lvl_source"))} ↗</a> ` : ""}` +
+        `${site ? `<a class="source-link" href="${esc(site)}" target="_blank" rel="noopener noreferrer">${esc(T("official_btn"))} ↗</a>` : ""}</div>` + diag);
+      const dash = `<p class="muted">—</p>`;
+      set("admApp", dash); set("admFin", dash);
+      set("admAcademic", `<strong>${esc(T("strong_fields"))}</strong>${list(a.academic?.strongFields)}<strong>${esc(T("famous_for"))}</strong>${list(a.academic?.highlights)}`);
+      set("dLinks", ""); set("dSources", `<span class="muted">${esc(T("sources_none"))}</span>`);
+      rememberSummary(state.selected, a);
+      return;
+    }
     set("admReq", offered + fallback + subCards(a.requirements, x => `<div class="sub-card"><strong>${esc(x.name)}: ${esc(x.value)}</strong>${badge(x.official)}<br>${x.program ? esc(T("program", { p: x.program })) : ""}${x.notes ? esc(x.notes) : ""}${srcLink(x.sourceUrl)}</div>`,
       T("req_none")) + (a.acceptanceRate ? box(T("accept_rate"), a.acceptanceRate) : "") + diag);
     const app = a.application || {};
@@ -476,7 +508,7 @@
     }
   }
   async function loadAdmissions(u, refresh) {
-    const deg = state.degree, grp = groupOf(u.countryCode), key = `adm:${deg}:${grp}:` + uniKey(u), token = state.openToken;
+    const deg = state.degree, grp = groupOf(u.countryCode), key = `adm2:${deg}:${grp}:` + uniKey(u), token = state.openToken;
     paintGroup();
     ["admReq", "admApp", "admFin"].forEach(id => set(id, loadingHtml(id === "admReq" ? T("adm_loading", { d: DEGREES[deg] }) : "…")));
     set("admAcademic", loadingHtml("…")); set("dLinks", ""); set("dSources", loadingHtml("…"));
@@ -537,7 +569,7 @@
     $("similarSub").textContent = T("similar_loading_sub", { d: DEGREES[state.degree] });
     track.innerHTML = `<div class="loading-panel">${esc(T("similar_loading"))}</div>`;
     section.scrollIntoView({ behavior: "smooth", block: "start" });
-    const key = `sim:${state.degree}:` + uniKey(u);
+    const key = `sim2:${state.degree}:` + uniKey(u);
     let data = lsGet(key);
     try {
       if (!data) {
