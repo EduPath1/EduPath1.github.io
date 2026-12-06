@@ -457,14 +457,14 @@
   }
 
   async function loadBase(u, refresh) {
-    const key = "base:" + uniKey(u), token = state.openToken;
+    const key = "base7:" + uniKey(u), token = state.openToken;
     const cached = !refresh && lsGet(key);
     if (cached) { fillBase(cached); return cached; }
     try {
       const data = await api("/details/base", { body: { id: u.id || "", name: u.name, city: u.city || "", country: u.country || "", website: u.website || "", refresh, lang: LANG() }, signal: newCtl("base"), timeout: 40000 });
       if (token !== state.openToken) return null;
       const d = data.university || {};
-      if (d.id) { lsSet(key, d, LS_TTL.base); lsSet("base:" + d.id, d, LS_TTL.base); }
+      if (d.id) { lsSet(key, d, LS_TTL.base); lsSet("base7:" + d.id, d, LS_TTL.base); }
       fillBase(d);
       return d;
     } catch (e) {
