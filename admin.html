@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0A0A0B">
+<title>Админ-панель — EduPath</title>
+<script>/* только для вошедших */try{if(!localStorage.getItem("edupath_token")){location.replace("index.html");}}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="edupath.css?v=3">
+<link rel="stylesheet" href="edupath-d.css?v=2">
+<style>
+  *{ box-sizing:border-box; margin:0; padding:0; }
+  body{ -webkit-font-smoothing:antialiased; background:var(--bg); color:var(--text); font-family:var(--font-body); }
+  .ad{ max-width:1080px; margin:0 auto; padding:26px 16px 40px; }
+  .ad-top{ display:flex; flex-wrap:wrap; gap:14px; align-items:flex-end; justify-content:space-between; margin-bottom:18px; }
+  .ad h1{ font:800 clamp(26px,6vw,38px)/1.1 var(--font-head); }
+  .ad .muted{ color:var(--muted); font-size:14px; }
+  .periods{ display:flex; gap:6px; flex-wrap:wrap; }
+  .periods button{ border:1px solid var(--line); background:#fff; border-radius:999px; padding:8px 14px; font:600 14px var(--font-body); cursor:pointer; color:var(--text); }
+  .periods button.on{ background:var(--d-black); color:#fff; border-color:var(--d-black); }
+  .grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:12px; margin:14px 0 22px; }
+  .kpi{ background:var(--tint); border-radius:16px; padding:14px 16px; }
+  .kpi b{ display:block; font:800 28px/1.1 var(--font-head); margin-top:4px; }
+  .kpi span{ color:var(--muted); font-size:13px; }
+  .kpi.blue{ background:var(--d-blue); color:#fff; } .kpi.blue span{ color:rgba(255,255,255,.8); }
+  h2{ font:700 19px var(--font-head); margin:22px 0 10px; }
+  .two{ display:grid; grid-template-columns:1fr; gap:16px; }
+  @media (min-width:820px){ .two{ grid-template-columns:1fr 1fr; } }
+  .card{ border:1px solid var(--line); border-radius:16px; padding:14px 16px; background:#fff; }
+  table{ width:100%; border-collapse:collapse; font-size:14px; }
+  th,td{ text-align:left; padding:7px 4px; border-bottom:1px solid var(--line); }
+  th{ color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.06em; }
+  td.n{ text-align:right; font-variant-numeric:tabular-nums; font-weight:600; }
+  .bars{ display:flex; align-items:flex-end; gap:4px; height:120px; padding-top:8px; }
+  .bar{ flex:1; background:var(--d-blue); border-radius:4px 4px 0 0; min-height:2px; position:relative; }
+  .bar:hover::after{ content:attr(data-tip); position:absolute; bottom:100%; left:50%; transform:translateX(-50%); background:var(--d-black); color:#fff; font-size:12px; padding:3px 7px; border-radius:6px; white-space:nowrap; margin-bottom:4px; }
+  .bar-lbl{ display:flex; gap:4px; font-size:10px; color:var(--muted); } .bar-lbl span{ flex:1; text-align:center; overflow:hidden; }
+  .msg{ padding:40px 0; text-align:center; color:var(--muted); }
+  .msg .btn{ margin-top:14px; display:inline-block; }
+  .note{ font-size:13px; color:var(--muted); margin-top:22px; line-height:1.55; }
+</style>
+</head>
+<body>
+<header class="ep-header" id="siteHeader" data-variant="app"></header>
+<script src="layout.js?v=6"></script>
+<script src="edupath-d.js?v=3"></script>
+
+<main class="ad">
+  <div class="ad-top">
+    <div>
+      <h1>Админ-панель</h1>
+      <p class="muted" id="adRange">Загружаем…</p>
+    </div>
+    <div class="periods" id="adPeriods">
+      <button type="button" data-d="1">Сегодня</button>
+      <button type="button" data-d="3" class="on">3 дня</button>
+      <button type="button" data-d="7">7 дней</button>
+      <button type="button" data-d="30">30 дней</button>
+      <button type="button" data-d="365">Год</button>
+    </div>
+  </div>
+  <div id="adBody"><p class="msg">Загружаем статистику…</p></div>
+  <p class="note">Статистика анонимная: устройства считаются по хэшу, без имён и почт. Тест-аккаунт мониторинга (<code>+monitor@</code>) не учитывается.
+    Проверки сайта идут каждый час через GitHub Actions («Мониторинг»), сводка приходит в Telegram раз в 3 дня.</p>
+</main>
+
+<script src="i18n.js?v=9"></script>
+<script src="auth.js"></script>
+<script>
+(function () {
+  "use strict";
+  const SUPABASE = "https://upqvqqotslqubqdhvjkc.supabase.co";
+  const KEY = "sb_publishable_FKrfmv2082XopsZ-EuZHWw_JwoA6rVm"; // публичный ключ
+  const PAGE_NAMES = { index: "Лендинг", app: "Главная", universities: "Университеты", test: "ИИ-тест", content: "Контент",
+    focus: "Фокус", resources: "Полезное", profile: "Профиль", team: "Команда", privacy: "Политика", terms: "Условия" };
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const num = (v) => Number(v || 0).toLocaleString("ru-RU");
+  let days = 3;
+
+  async function fetchStats(retried) {
+    const token = window.EduAuth && window.EduAuth.getToken();
+    if (!token) return { status: 401 };
+    const res = await fetch(SUPABASE + "/rest/v1/rpc/admin_stats", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: KEY, Authorization: "Bearer " + token },
+      body: JSON.stringify({ p_days: days })
+    }).catch(() => null);
+    if (!res) return { status: 0 };
+    if (res.status === 401 && !retried && window.EduAuth.refreshSession && await window.EduAuth.refreshSession()) return fetchStats(true);
+    let data = null; try { data = await res.json(); } catch (e) {}
+    return { status: res.status, data };
+  }
+
+  function kpi(label, value, blue) {
+    return `<div class="kpi${blue ? " blue" : ""}"><span>${esc(label)}</span><b>${num(value)}</b></div>`;
+  }
+
+  function bars(daily, key, label) {
+    const max = Math.max(1, ...daily.map((d) => d[key] || 0));
+    const show = daily.length <= 31 ? daily : daily.slice(-31);
+    const fmt = (d) => d.slice(8, 10) + "." + d.slice(5, 7);
+    return `<div class="card"><b>${esc(label)}</b>
+      <div class="bars">${show.map((d) => `<div class="bar" style="height:${Math.round((d[key] || 0) / max * 100)}%" data-tip="${fmt(d.day)}: ${d[key] || 0}"></div>`).join("")}</div>
+      <div class="bar-lbl">${show.map((d, i) => `<span>${show.length > 10 && i % Math.ceil(show.length / 8) ? "" : fmt(d.day)}</span>`).join("")}</div></div>`;
+  }
+
+  function render(s) {
+    $("adRange").textContent = `${s.from} — ${s.to} · обновлено ${new Date(s.generated_at).toLocaleString("ru-RU")}`;
+    const pages = Object.entries(s.pages || {}).sort((a, b) => b[1] - a[1]);
+    const top = s.top_unis || [];
+    $("adBody").innerHTML = `
+      <h2>Люди</h2>
+      <div class="grid">
+        ${kpi("Пользователей всего", s.users_total, true)}
+        ${kpi("Новых за период", s.users_new)}
+        ${kpi("Заходили в аккаунт", s.users_active)}
+        ${kpi("Входов (паролем)", s.logins)}
+        ${kpi("Устройств на сайте", s.devices)}
+        ${kpi("Подтвердили почту (всего)", s.users_confirmed)}
+      </div>
+      <h2>Что делали</h2>
+      <div class="grid">
+        ${kpi("Открыто карточек вузов", s.uni_opens, true)}
+        ${kpi("Поисков вуза", s.uni_searches)}
+        ${kpi("Подборок по условиям", s.criteria_searches)}
+        ${kpi("«Найти похожие»", s.similar)}
+        ${kpi("ИИ-тестов пройдено", s.tests_done, true)}
+        ${kpi("Запусков ИИ-теста", s.ai_test_runs)}
+        ${kpi("Упёрлись в лимит тестов", s.ai_limit_users)}
+        ${kpi("Сохранено вузов", s.saved_unis)}
+        ${kpi("Сохранено цитат", s.saved_quotes)}
+        ${kpi("Минут в «Фокусе»", s.study_minutes)}
+        ${kpi("Учились в «Фокусе», чел.", s.study_users)}
+        ${kpi("Ссылок из «Контента»", s.content_opens)}
+        ${kpi("Ссылок из «Полезного»", s.resource_opens)}
+        ${kpi("Тестов за всё время", s.tests_total)}
+      </div>
+      <div class="two">
+        ${bars(s.daily || [], "devices", "Устройств по дням")}
+        ${bars(s.daily || [], "uni_opens", "Карточек вузов по дням")}
+        ${bars(s.daily || [], "new_users", "Новых пользователей по дням")}
+        ${bars(s.daily || [], "tests", "ИИ-тестов по дням")}
+      </div>
+      <div class="two" style="margin-top:16px">
+        <div class="card"><b>Самые просматриваемые вузы</b>
+          <table><tr><th>Вуз</th><th style="text-align:right">Открытий</th></tr>
+          ${top.length ? top.map((u) => `<tr><td>${esc(u.name)}</td><td class="n">${num(u.n)}</td></tr>`).join("") : `<tr><td colspan="2" class="muted">Пока нет данных</td></tr>`}</table></div>
+        <div class="card"><b>Страницы (уникальные устройства в день)</b>
+          <table><tr><th>Страница</th><th style="text-align:right">Просмотров</th></tr>
+          ${pages.length ? pages.map(([k, v]) => `<tr><td>${esc(PAGE_NAMES[k] || k)}</td><td class="n">${num(v)}</td></tr>`).join("") : `<tr><td colspan="2" class="muted">Пока нет данных</td></tr>`}</table></div>
+      </div>`;
+  }
+
+  async function load() {
+    $("adBody").innerHTML = `<p class="msg">Загружаем статистику…</p>`;
+    const r = await fetchStats(false);
+    if (r.status === 200 && r.data) return render(r.data);
+    if (r.status === 401 || (r.status === 403 && !(r.data && /forbidden/.test(r.data.message || "")))) {
+      $("adRange").textContent = "";
+      $("adBody").innerHTML = `<div class="msg">Сессия истекла — войди заново.<br><button class="btn btn-main" id="adLogin" type="button">Войти</button></div>`;
+      $("adLogin").onclick = () => window.EduAuth.openModal && window.EduAuth.openModal("login");
+      return;
+    }
+    if (r.status === 403) {
+      $("adRange").textContent = "";
+      $("adBody").innerHTML = `<p class="msg">Нет доступа. Эта страница только для команды EduPath.</p>`;
+      return;
+    }
+    $("adBody").innerHTML = `<p class="msg">Не удалось загрузить статистику (код ${r.status}). Обнови страницу.</p>`;
+  }
+
+  $("adPeriods").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-d]");
+    if (!b) return;
+    document.querySelectorAll("#adPeriods button").forEach((x) => x.classList.toggle("on", x === b));
+    days = Number(b.dataset.d);
+    load();
+  });
+  load();
+})();
+</script>
+</body>
+</html>

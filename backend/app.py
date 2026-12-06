@@ -12,6 +12,8 @@ import re
 import hashlib
 import requests
 import traceback
+import threading
+import time
 from datetime import datetime, timedelta, timezone, date
 from functools import wraps
 from flask import Flask, request, jsonify
@@ -81,9 +83,50 @@ def require_auth(f):
     return decorated
 
 
+# ============================================================
+# ОПОВЕЩЕНИЯ В TELEGRAM (шаг 16)
+# Переменные окружения на Render: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.
+# Если их нет — просто ничего не отправляем. Одна и та же ошибка
+# приходит не чаще раза в 30 минут, чтобы не засыпать чат.
+# ============================================================
+TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+ALERT_EVERY_SEC = 30 * 60
+_alert_last = {}
+_alert_lock = threading.Lock()
+
+
+def _tg_send(text):
+    try:
+        requests.post("https://api.telegram.org/bot" + TG_TOKEN + "/sendMessage",
+                      json={"chat_id": TG_CHAT, "text": text[:3900], "disable_web_page_preview": True},
+                      timeout=8)
+    except Exception:
+        print("Telegram alert failed:", traceback.format_exc(limit=1))
+
+
+def alert(label, details=""):
+    """Отправить сообщение об ошибке бэкенда (в фоне, не задерживая ответ)."""
+    if not TG_TOKEN or not TG_CHAT:
+        return
+    now = time.time()
+    with _alert_lock:
+        if now - _alert_last.get(label, 0) < ALERT_EVERY_SEC:
+            return
+        _alert_last[label] = now
+        if len(_alert_last) > 500:
+            _alert_last.clear()
+    text = "🔴 EduPath бэкенд: ошибка\n" + label
+    if details:
+        text += "\n\n" + details[-1500:]
+    text += "\n\n(такая же ошибка не придёт повторно ближайшие 30 минут)"
+    threading.Thread(target=_tg_send, args=(text,), daemon=True).start()
+
+
 def db_error(label, e):
     print("=== " + label + " ERROR ===")
     print(traceback.format_exc())
+    alert(label, type(e).__name__ + ": " + str(e)[:600])
     msg = str(e)
     if "row-level security" in msg or "42501" in msg:
         return jsonify({"error": "Нет доступа к базе данных (RLS). Сообщи команде."}), 500
@@ -96,7 +139,35 @@ def db_error(label, e):
 
 @app.route("/", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "service": "EduPath API", "version": "1.3"})
+    return jsonify({"status": "ok", "service": "EduPath API", "version": "1.4"})
+
+
+@app.route("/health", methods=["GET"])
+def health_deep():
+    """Для мониторинга: сервер жив И база Supabase отвечает."""
+    started = time.time()
+    db_ok = True
+    try:
+        new_client().table("profiles").select("id").limit(1).execute()
+    except Exception as e:
+        db_ok = False
+        print("HEALTH DB ERROR:", traceback.format_exc(limit=1))
+        alert("GET /health: база не отвечает", str(e)[:400])
+    body = {"status": "ok" if db_ok else "degraded", "db": db_ok,
+            "alerts": bool(TG_TOKEN and TG_CHAT), "ms": int((time.time() - started) * 1000)}
+    return jsonify(body), (200 if db_ok else 503)
+
+
+@app.errorhandler(Exception)
+def unhandled_error(e):
+    """Любая непойманная ошибка: пишем в лог, шлём в Telegram, отдаём аккуратный ответ."""
+    from werkzeug.exceptions import HTTPException
+    if isinstance(e, HTTPException):
+        return e
+    print("=== UNHANDLED ERROR ===")
+    print(traceback.format_exc())
+    alert(request.method + " " + request.path, traceback.format_exc(limit=3))
+    return jsonify({"error": "Ошибка сервера. Попробуй ещё раз."}), 500
 
 
 # ============================================================

@@ -1,0 +1,56 @@
+# Мониторинг EduPath (шаг 16): каждый час проверяет сайт, бэкенд, вход, базу, воркер вузов и ленту «Контент».
+# Tavily НЕ тратит. Пишет в Telegram: при поломке — сразу и раз в 3 часа, при починке — «снова работает»,
+# если всё хорошо — сводку со статистикой раз в 3 дня. Подробности — в scripts/monitor.py.
+name: Мониторинг
+
+on:
+  schedule:
+    - cron: "23 * * * *"   # каждый час в :23 (не в :00, чтобы не попасть в общую очередь)
+  workflow_dispatch:
+    inputs:
+      force_summary:
+        description: "Прислать сводку со статистикой прямо сейчас"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monitor
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+
+      # состояние между запусками (когда было последнее напоминание/сводка) хранится в кэше Actions
+      - name: Загрузить состояние
+        uses: actions/cache/restore@v4
+        with:
+          path: monitor-state.json
+          key: monitor-state-${{ github.run_id }}
+          restore-keys: monitor-state-
+
+      - name: Проверить сайт
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          MONITOR_EMAIL: ${{ secrets.MONITOR_EMAIL }}
+          MONITOR_PASSWORD: ${{ secrets.MONITOR_PASSWORD }}
+          ADMIN_STATS_TOKEN: ${{ secrets.ADMIN_STATS_TOKEN }}
+          FORCE_SUMMARY: ${{ inputs.force_summary && '1' || '0' }}
+          MONITOR_STATE: monitor-state.json
+        run: python3 scripts/monitor.py
+
+      - name: Сохранить состояние
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: monitor-state.json
+          key: monitor-state-${{ github.run_id }}

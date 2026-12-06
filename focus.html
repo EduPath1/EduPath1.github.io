@@ -187,7 +187,7 @@
 <body>
 
 <header class="ep-header" id="siteHeader" data-variant="app"></header>
-<script src="layout.js?v=5"></script>
+<script src="layout.js?v=6"></script>
 <script src="edupath-d.js?v=3"></script>
 
 <section class="fc-hero wrap">
@@ -463,6 +463,7 @@
   function labelValue() { return $("fcLabel").value.replace(/\s+/g, " ").trim(); }
 
   function start() {
+    try { window.EPTrack && window.EPTrack("focus_start"); } catch (e) {}
     T = { uid: uid(), label: labelValue(), status: "running", firstStart: Date.now(), runStart: Date.now(), acc: 0 };
     persist(); render();
   }

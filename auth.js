@@ -638,6 +638,7 @@
         email: user && user.email,
         id: user && user.id
       });
+      try { window.EPTrack && window.EPTrack("login"); } catch (e) {}
     }
 
     return { ok: true, user: user };

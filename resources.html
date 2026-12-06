@@ -116,7 +116,7 @@
 <body>
 
 <header class="ep-header" id="siteHeader" data-variant="app"></header>
-<script src="layout.js?v=5"></script>
+<script src="layout.js?v=6"></script>
 <script src="edupath-d.js?v=3"></script>
 
 <section class="res-hero wrap">
@@ -315,6 +315,14 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", load);
   else load();
 })();
+</script>
+<script>
+// статистика: какие ссылки открывают (только адрес сайта, без данных о человеке)
+document.addEventListener("click", (e) => {
+  const a = e.target.closest && e.target.closest("a.res-logo, a.res-name, a.res-go");
+  if (!a || !window.EPTrack) return;
+  try { window.EPTrack("resource_open", new URL(a.href).hostname.replace(/^www\./, "")); } catch (err) {}
+});
 </script>
 </body>
 </html>

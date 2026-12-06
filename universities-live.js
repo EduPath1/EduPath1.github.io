@@ -292,6 +292,7 @@
     clearTimeout(suggestTimer); closeSuggest();
     const q = $("searchInput").value.trim();
     if (q.length < 2) { status(T("min2"), true); return; }
+    window.EPTrack?.("uni_search");
     $("searchBtn").disabled = true; status(T("searching"));
     try {
       const results = await fetchSuggest(q, newCtl("suggest"));
@@ -547,6 +548,7 @@
     const { keepSimilar = false, refresh = false, instant = false } = opts2;
     if (!uni?.name) return;
     const token = ++state.openToken;
+    if (!refresh) window.EPTrack?.("uni_open", uni.name);
     state.selected = { ...uni };
     highlightSelected();
     if (!keepSimilar) { $("similarSection").hidden = true; $("similarTrack").innerHTML = ""; }
@@ -570,6 +572,7 @@
     track.innerHTML = `<div class="loading-panel">${esc(T("similar_loading"))}</div>`;
     section.scrollIntoView({ behavior: "smooth", block: "start" });
     const key = `sim2:${state.degree}:` + uniKey(u);
+    window.EPTrack?.("similar", u.name);
     let data = lsGet(key);
     try {
       if (!data) {
@@ -599,6 +602,7 @@
   async function searchByCriteria() {
     const filters = collectFilters();
     if (!Object.entries(filters).some(([k, v]) => k !== "currency" && (Array.isArray(v) ? v.length : v !== null && v !== ""))) { status(T("fill_one"), true); return; }
+    window.EPTrack?.("criteria_search");
     $("applyFiltersBtn").disabled = true; status(T("criteria_loading", { d: DEGREES[state.degree] }));
     try {
       const data = await api("/search", { body: { mode: "criteria", degree: state.degree, citizenship: state.cit, filters, limit: 20, lang: LANG() }, signal: newCtl("criteria"), timeout: 110000 });

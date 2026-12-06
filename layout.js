@@ -225,11 +225,57 @@
     document.addEventListener("click", () => menu.classList.remove("open"));
   }
 
+  // ---------- анонимная статистика (шаг 16) ----------
+  // Пишет в Supabase только тип события, название вуза/страницы и хэш устройства.
+  // Ни имени, ни почты, ни IP. Смотреть: admin.html. Ошибки статистики сайт не ломают.
+  const STATS_URL = "https://upqvqqotslqubqdhvjkc.supabase.co/rest/v1/rpc/track";
+  const STATS_KEY = "sb_publishable_FKrfmv2082XopsZ-EuZHWw_JwoA6rVm"; // публичный ключ, не секрет
+  function deviceId() {
+    try { if (window.EduAuth && window.EduAuth.getDeviceId) return window.EduAuth.getDeviceId(); } catch (e) {}
+    let id = null;
+    try { id = localStorage.getItem("edupath_device"); } catch (e) {}
+    if (!id || !/^[A-Za-z0-9_-]{16,64}$/.test(id)) {
+      try {
+        const a = new Uint8Array(18); crypto.getRandomValues(a);
+        id = btoa(String.fromCharCode.apply(null, a)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+        localStorage.setItem("edupath_device", id);
+      } catch (e) { return null; }
+    }
+    return id;
+  }
+  function track(kind, item) {
+    try {
+      if (/^(localhost|127\.)/.test(location.hostname) || navigator.webdriver) return;
+      const dev = deviceId();
+      if (!dev) return;
+      fetch(STATS_URL, {
+        method: "POST", keepalive: true,
+        headers: { "Content-Type": "application/json", apikey: STATS_KEY },
+        body: JSON.stringify({ p_kind: kind, p_item: item ? String(item).slice(0, 120) : null, p_device: dev })
+      }).catch(() => {});
+    } catch (e) {}
+  }
+  function trackVisit() {
+    const page = (location.pathname.split("/").pop() || "index.html").replace(/\.html$/, "") || "index";
+    if (page === "admin") return;
+    const day = new Date().toISOString().slice(0, 10);
+    let seen = {};
+    try { seen = JSON.parse(localStorage.getItem("ep_seen") || "{}"); } catch (e) {}
+    if (seen.d !== day) seen = { d: day, p: [] };
+    if (seen.p.indexOf(page) !== -1) return;          // уже посчитано сегодня
+    if (!seen.p.length) track("visit");
+    track("page", page);
+    seen.p.push(page);
+    try { localStorage.setItem("ep_seen", JSON.stringify(seen)); } catch (e) {}
+  }
+  window.EPTrack = track;
+
   buildHeader();
   document.documentElement.lang = lang();
   const onReady = () => {
     buildFooter();
     fallbackLang();
+    setTimeout(trackVisit, 1500);
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", onReady);
   else onReady();
