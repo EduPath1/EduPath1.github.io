@@ -23,7 +23,6 @@
     // ============================================================
     ru: {
       nav_home: "Главная", nav_universities: "Университеты", nav_profile: "Профиль",
-      nav_fanzone: "🤡 Fun Zone",
       nav_team: "О нашей команде",
       nav_resources: "Полезное",
       nav_content: "Контент",
@@ -547,7 +546,6 @@
     en: {
 
       nav_home: "Home", nav_universities: "Universities", nav_profile: "Profile",
-      nav_fanzone: "🤡 Fun Zone",
       nav_team: "Our Team",
       nav_resources: "Resources",
       nav_content: "Content",
@@ -1061,7 +1059,6 @@
     zh: {
 
       nav_home: "首页", nav_universities: "大学", nav_profile: "个人主页",
-      nav_fanzone: "🤡 Fun Zone",
       nav_team: "我们的团队",
       nav_resources: "实用网站",
       nav_content: "内容",
@@ -1559,7 +1556,6 @@
     kk: {
 
       nav_home: "Басты бет", nav_universities: "Университеттер", nav_profile: "Профиль",
-      nav_fanzone: "🤡 Fun Zone",
       nav_team: "Біздің команда",
       nav_resources: "Пайдалы",
       nav_content: "Контент",
@@ -2064,7 +2060,6 @@
     ky: {
 
       nav_home: "Башкы бет", nav_universities: "Университеттер", nav_profile: "Профиль",
-      nav_fanzone: "🤡 Fun Zone",
       nav_team: "Биздин команда",
       nav_resources: "Пайдалуу",
       nav_content: "Контент",

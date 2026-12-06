@@ -1380,11 +1380,17 @@
       title.textContent = t("modal_confirm_title", "Подтверди почту");
       sub.textContent = "";
 
+      // Почту вставляем как текст, а не как HTML: введённое в поле не может стать кодом на странице
       const confirmSub = document.getElementById("edupathConfirmSub");
-      confirmSub.innerHTML = t(
+      const confirmTpl = t(
         "modal_confirm_sub",
         "Мы отправили письмо на {email}. Открой Gmail и нажми на ссылку подтверждения."
-      ).replace("{email}", "<b>" + (pendingEmail || "") + "</b>");
+      );
+      const [before, ...rest] = confirmTpl.split("{email}");
+      const emailEl = document.createElement("b");
+      emailEl.textContent = pendingEmail || "";
+      confirmSub.replaceChildren(document.createTextNode(before));
+      if (rest.length) confirmSub.append(emailEl, document.createTextNode(rest.join("{email}")));
 
       document.getElementById("edupathSpamHint").textContent = tx("spam_hint");
       document.getElementById("edupathResendBtn").textContent       = t("modal_confirm_resend", "Отправить письмо заново");
