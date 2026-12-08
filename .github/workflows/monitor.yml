@@ -1,11 +1,12 @@
 # Мониторинг EduPath (шаг 16): каждый час проверяет сайт, бэкенд, вход, базу, воркер вузов и ленту «Контент».
 # Tavily НЕ тратит. Пишет в Telegram: при поломке — сразу и раз в 3 часа, при починке — «снова работает»,
-# если всё хорошо — сводку со статистикой раз в 3 дня. Подробности — в scripts/monitor.py.
+# если всё хорошо — сводку со статистикой раз в 3 дня; каждый день в 16:00 — отчёт воркера (ИИ, Wikidata, ROR, курсы). Подробности — в scripts/monitor.py.
 name: Мониторинг
 
 on:
   schedule:
     - cron: "23 * * * *"   # каждый час в :23 (не в :00, чтобы не попасть в общую очередь)
+    - cron: "50 10 * * *"  # ежедневный отчёт воркера: старт в 15:50 по Алматы, скрипт ждёт до 16:00
   workflow_dispatch:
     inputs:
       force_summary:
@@ -37,6 +38,13 @@ jobs:
           key: monitor-state-${{ github.run_id }}
           restore-keys: monitor-state-
 
+      # ежедневный отчёт должен прийти ровно в 16:00: если GitHub запустил раньше — ждём
+      - name: Подождать до 16:00 по Алматы
+        if: github.event.schedule == '50 10 * * *'
+        run: |
+          now=$(date -u +%s); target=$(date -u -d "today 11:00" +%s); wait=$((target - now))
+          if [ "$wait" -gt 0 ] && [ "$wait" -le 1800 ]; then echo "Ждём $wait с"; sleep "$wait"; fi
+
       - name: Проверить сайт
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -45,6 +53,7 @@ jobs:
           MONITOR_PASSWORD: ${{ secrets.MONITOR_PASSWORD }}
           ADMIN_STATS_TOKEN: ${{ secrets.ADMIN_STATS_TOKEN }}
           FORCE_SUMMARY: ${{ inputs.force_summary && '1' || '0' }}
+          DEEP_RUN: ${{ github.event.schedule == '50 10 * * *' && '1' || '0' }}
           MONITOR_STATE: monitor-state.json
         run: python3 scripts/monitor.py
 

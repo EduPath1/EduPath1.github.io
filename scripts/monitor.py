@@ -5,13 +5,17 @@ EduPath — мониторинг (шаг 16). Запускается из GitHub
   * сайт на GitHub Pages: главные страницы открываются, каталог вузов на месте;
   * бэкенд на Render: /health (сервер + база), вход тест-аккаунтом, профиль;
   * воркер вузов (Cloudflare): /health, поиск по реестру ROR, карточки каталога из кэша;
-  * раз в сутки — глубокая проверка воркера (ИИ, ROR, Wikidata, курсы валют);
+  * раз в сутки в 16:00 по Алматы — глубокая проверка воркера (ИИ, ROR, Wikidata, курсы валют);
   * лента «Контент» обновлялась не позже 12 часов назад.
 
 Когда пишет в Telegram:
   * что-то сломалось — сразу; пока не починено — напоминание раз в 3 часа;
   * всё починилось — «снова работает»;
-  * всё хорошо — раз в 3 дня сводка + статистика сайта за 3 дня.
+  * всё хорошо — раз в 3 дня сводка + статистика сайта за 3 дня;
+  * каждый день в 16:00 — отчёт воркера (ИИ, Wikidata, ROR, курсы валют), даже если всё хорошо.
+
+Ошибки ежедневной проверки помнятся до следующей такой же проверки: часовые запуски их
+не перепроверяют, поэтому и не пишут «снова работает», пока проверка не пройдёт на самом деле.
 
 Секреты (GitHub → Settings → Secrets → Actions):
   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, MONITOR_EMAIL, MONITOR_PASSWORD, ADMIN_STATS_TOKEN
@@ -35,7 +39,8 @@ PAGES = ["index.html", "app.html", "universities.html", "test.html", "content.ht
 
 REMIND_EVERY = timedelta(hours=3)
 SUMMARY_EVERY = timedelta(days=3) - timedelta(minutes=30)   # запас, чтобы сводка не «уползала» на час
-DEEP_EVERY = timedelta(hours=24) - timedelta(minutes=30)
+DEEP_HOUR = 16                      # ежедневная глубокая проверка — в 16:00 по Алматы
+DEEP_TAG = " (по проверке воркера в 16:00)"
 
 STATE_FILE = os.environ.get("MONITOR_STATE", "monitor-state.json")
 ALMATY = timezone(timedelta(hours=5))
@@ -137,7 +142,7 @@ def check_backend(fails, info):
     return True
 
 
-def check_worker(fails, info, deep):
+def check_worker(fails, info):
     st, h = http("GET", f"{WORKER}/health", timeout=30)
     if st != 200 or not isinstance(h, dict) or not h.get("ok"):
         fails.append(f"Воркер вузов (Cloudflare) не отвечает (код {st})")
@@ -156,22 +161,50 @@ def check_worker(fails, info, deep):
     elif not c.get("groups"):
         info.append("⚠️ кэш карточек каталога пуст (ночной прогрев ещё не прошёл?)")
 
-    if deep:
-        st, d = http("GET", f"{WORKER}/health?deep=1", timeout=90)
-        if st != 200 or not isinstance(d, dict):
-            fails.append(f"Глубокая проверка воркера не прошла (код {st})")
-            return
-        if (d.get("aiTest") or {}).get("error") or not (d.get("aiTest") or {}).get("json"):
-            fails.append("ИИ (Workers AI) не отвечает — ИИ-тест и досье могут не работать")
-        if not (d.get("rorTest") or {}).get("found"):
-            fails.append("Реестр вузов ROR не отвечает")
-        if (d.get("wikidataTest") or {}).get("error"):
-            fails.append("Wikidata не отвечает (страны, языки, фото)")
-        if (d.get("ratesTest") or {}).get("error"):
-            fails.append("Курсы валют не обновляются")
-        if d.get("kvRead") is False:
-            fails.append("Кэш воркера (KV) не читается")
-        info.append("глубокая проверка воркера выполнена")
+
+
+def deep_check():
+    """Глубокая проверка воркера. Возвращает (строки отчёта, список ошибок)."""
+    st, d = http("GET", f"{WORKER}/health?deep=1", timeout=90)
+    if st != 200 or not isinstance(d, dict):
+        msg = f"Глубокая проверка воркера не прошла (код {st})"
+        return [f"❌ Воркер не ответил на проверку (код {st})"], [msg]
+    rows, fails = [], []
+
+    ai = d.get("aiTest") or {}
+    if ai.get("error") or not ai.get("json"):
+        rows.append("❌ ИИ (Workers AI) — не отвечает")
+        fails.append("ИИ (Workers AI) не отвечает — ИИ-тест и досье могут не работать")
+    else:
+        ms = ai.get("ms")
+        rows.append("✅ ИИ (Workers AI)" + (f" — ответ за {ms / 1000:.1f} с" if isinstance(ms, (int, float)) else ""))
+
+    wd = d.get("wikidataTest") or {}
+    if wd.get("error"):
+        rows.append("❌ Wikidata — не отвечает (валюта, языки и столица страны)")
+        fails.append("Wikidata не отвечает (валюта, языки и столица страны в досье)")
+    else:
+        rows.append("✅ Wikidata")
+
+    ror = d.get("rorTest") or {}
+    if not ror.get("found"):
+        rows.append("❌ Реестр вузов ROR — не отвечает")
+        fails.append("Реестр вузов ROR не отвечает")
+    else:
+        rows.append("✅ Реестр вузов ROR")
+
+    rt = d.get("ratesTest") or {}
+    if rt.get("error"):
+        rows.append("❌ Курсы валют — не обновляются")
+        fails.append("Курсы валют не обновляются")
+    else:
+        kzt = rt.get("KZT")
+        rows.append("✅ Курсы валют" + (f" — 1 $ = {kzt:.0f} ₸" if isinstance(kzt, (int, float)) else ""))
+
+    if d.get("kvRead") is False:
+        rows.append("❌ Кэш воркера (KV) — не читается")
+        fails.append("Кэш воркера (KV) не читается")
+    return rows, fails
 
 
 def get_stats(days=3):
@@ -247,25 +280,43 @@ def since(state, key):
 def main():
     state = load_state()
     force_summary = env("FORCE_SUMMARY") == "1"
-    deep_age = since(state, "last_deep")
-    deep = force_summary or deep_age is None or deep_age >= DEEP_EVERY
+    local_now = NOW.astimezone(ALMATY)
+    today = local_now.date().isoformat()
+    # Ежедневный отчёт: отдельный запуск по расписанию в 16:00 (DEEP_RUN=1),
+    # а если GitHub его пропустил — первый часовой запуск после 16:00.
+    daily = (env("DEEP_RUN") == "1" or local_now.hour >= DEEP_HOUR) and state.get("report_day") != today
+    deep = daily or force_summary
+    reported = False   # в этом запуске ушёл ежедневный отчёт — он и есть сообщение о проблеме
 
     fails, info = [], []
     check_site(fails, info)
     check_feed(fails, info)
     check_backend(fails, info)
-    check_worker(fails, info, deep)
-    if deep:
-        state["last_deep"] = ts(NOW)
+    check_worker(fails, info)
 
     local = NOW.astimezone(ALMATY).strftime("%d.%m %H:%M")
+    if deep:
+        rows, deep_fails = deep_check()
+        state["deep_fails"] = deep_fails
+        state["last_deep"] = ts(NOW)
+        if daily:
+            head = "🤖 EduPath: проверка воркера" + (" — всё работает" if not deep_fails else f" — проблем: {len(deep_fails)}")
+            if tg(f"{head} ({local} по Алматы)\n\n" + "\n".join(rows) + "\n\nСледующая проверка — завтра в 16:00."):
+                state["report_day"] = today
+                reported = True
+    # ошибки ежедневной проверки держим до следующей проверки, а не «забываем» через час
+    fails += [f + DEEP_TAG for f in state.get("deep_fails", [])]
     was_failing = bool(state.get("failing"))
     sig = sorted(fails)
 
     if fails:
         remind_age = since(state, "last_alert")
         changed = sig != state.get("failing")
-        if not was_failing or changed or remind_age is None or remind_age >= REMIND_EVERY:
+        only_deep = all(f.endswith(DEEP_TAG) for f in fails)
+        if reported and only_deep:
+            # о сбое ежедневной проверки только что написал отчёт — второе сообщение не шлём
+            state["last_alert"] = ts(NOW)
+        elif not was_failing or changed or remind_age is None or remind_age >= REMIND_EVERY:
             head = "🔴 EduPath: есть проблемы" if not was_failing else "🔴 EduPath: всё ещё есть проблемы"
             if was_failing and changed:
                 head = "🔴 EduPath: проблемы изменились"
@@ -291,7 +342,7 @@ def main():
         stats, err = get_stats(3)
         status = "✅ Всё работает" if not fails else f"🔴 Есть проблемы ({len(fails)}) — см. сообщения выше"
         lines = [f"🧭 EduPath: сводка ({local} по Алматы)", status,
-                 "Проверки: сайт, бэкенд, вход, база, поиск вузов, кэш, лента «Контент»."]
+                 "Проверки: сайт, бэкенд, вход, база, поиск вузов, кэш, лента «Контент». ИИ и Wikidata — в ежедневном отчёте в 16:00."]
         if info:
             lines.append("\n".join("• " + i for i in info))
         lines.append("")
