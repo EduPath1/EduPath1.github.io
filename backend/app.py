@@ -19,6 +19,7 @@ from functools import wraps
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 from supabase import create_client, Client
+from errors_i18n import pick_lang, translate_payload
 
 app = Flask(__name__)
 
@@ -27,6 +28,20 @@ CORS(app, origins=[
     "http://localhost:3000",
     "http://localhost:5000"
 ], supports_credentials=True)
+
+@app.after_request
+def translate_errors(response):
+    """Тексты ошибок пишутся по-русски; здесь они переводятся на язык сайта (заголовок X-Lang)."""
+    try:
+        lang = pick_lang(request.headers.get("X-Lang"))
+        if lang != "ru" and response.is_json:
+            data = response.get_json(silent=True)
+            if translate_payload(data, lang):
+                response.set_data(json.dumps(data, ensure_ascii=False))
+    except Exception:
+        print("translate_errors skipped:", traceback.format_exc(limit=1))
+    return response
+
 
 SUPABASE_URL = os.environ.get("SUPABASE_URL")
 SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY")

@@ -495,6 +495,8 @@
     const token = getToken();
     if (token && !isAuthPath) headers["Authorization"] = "Bearer " + token;
     try { headers["X-Device-Id"] = getDeviceId(); } catch (e) {}
+    // язык интерфейса: бэкенд переводит на него тексты ошибок
+    try { headers["X-Lang"] = uiLang(); } catch (e) {}
 
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 30000);
