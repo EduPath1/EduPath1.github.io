@@ -343,7 +343,23 @@
     const days = Math.ceil((new Date(date + "T23:59:59") - new Date()) / DAY);
     return days < 0 ? "" : days <= 30 ? "red" : days <= 90 ? "yellow" : "green";
   }
+  // v7: факты из базы вузов (цена, расходы, язык, IELTS) — приходят вместе с результатом теста
+  function dbFactsHtml(u) {
+    const ui = UI(), f = u.facts;
+    const nf = new Intl.NumberFormat(lang() === "kk" || lang() === "ky" ? "ru" : lang());
+    const usd = n => "$" + nf.format(Math.round(n));
+    const span = (a, b) => a == null ? null : (b != null && b > a * 1.15 ? usd(a) + "–" + usd(b) : usd(a));
+    const study = f.free ? ui.free : (f.tMin != null ? span(f.tMin, f.tMax) + ui.perYear : null);
+    const life = f.livMin != null ? ui.from + " " + usd(f.livMin) + ui.perMonth : null;
+    const row = (label, v) => `<div><dt>${esc(label)}</dt><dd class="${v ? "" : "none"}">${esc(v || "—")}</dd></div>`;
+    const src = safeUrl(f.source);
+    return `<dl class="card-facts">${row(ui.fStudy, study)}${row(ui.fLife, life)}${row(ui.fLang, (f.langs || []).map(x => x.toUpperCase()).join(", "))}${row("IELTS", f.ielts != null ? Number(f.ielts).toFixed(1) : null)}</dl>`
+      + (f.partner ? `<div class="facts-later">${esc(ui.partnerRun + ": " + f.partner)}</div>` : "")
+      + (src ? `<div class="facts-later"><a class="result-link" href="${esc(src)}" target="_blank" rel="noopener noreferrer" data-stop="1">${esc(ui.srcLink)} ↗</a></div>` : "");
+  }
   function factsHtml(u) {
+    if (u.facts) return dbFactsHtml(u);
+    if (u.verified === false) return `<div class="facts-later">${esc(UI().unverified)}</div>`;
     const ui = UI(), s = summaryFor(u);
     if (!s) return `<div class="facts-later">${esc(ui.factsLater)}</div>`;
     // уровень обучения проверен и не найден / ведёт партнёр — без фактов от других уровней
@@ -420,7 +436,7 @@
     state.saveStatus = "saving"; state.saveError = ""; renderSaveBanner();
     const r = state.result, cats = {};
     for (const k of ["academic", "lifestyle", "safe", "reach"]) {
-      cats[k] = (r.categories[k] || []).map(u => ({ id: u.id || null, name: u.name, city: u.city || null, country: u.country || null, countryCode: u.countryCode || null }));
+      cats[k] = (r.categories[k] || []).map(u => ({ id: u.id || null, name: u.name, city: u.city || null, country: u.country || null, countryCode: u.countryCode || null, ...(u.verified === false ? { verified: false } : {}) }));
     }
     cats.meta = { v: 2, degree: r.degree, cit: r.cit };
     let ok = false;

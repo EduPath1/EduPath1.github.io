@@ -148,6 +148,8 @@ def check_worker(fails, info):
         fails.append(f"Воркер вузов (Cloudflare) не отвечает (код {st})")
         return
     missing = [k for k in ("ai", "cache", "tavily") if not h.get(k)]
+    if str(h.get("version", "")).startswith("7") and not h.get("uniDb"):
+        missing.append("UNI_DB_KEY (база вузов для ИИ-теста)")
     if missing:
         fails.append("Воркер вузов: не подключено " + ", ".join(missing))
 
@@ -250,7 +252,37 @@ def stats_text(s):
         f"⭐ Сохранено вузов: {s.get('saved_unis')} · цитат: {s.get('saved_quotes')}\n"
         f"⏱ «Фокус»: {s.get('study_minutes')} мин у {s.get('study_users')} чел.\n"
         f"🔗 Открыто ссылок: «Контент» {s.get('content_opens')}, «Полезное» {s.get('resource_opens')}"
+        + uni_db_text(s.get("uni_db"))
     )
+
+
+def uni_db_text(u):
+    """Строка про базу вузов ИИ-теста и расход Tavily (шаг «база вузов»)."""
+    if not u:
+        return ""
+    progs = u.get("programs") or {}
+    return (
+        f"\n🏛 База вузов: {u.get('universities')} (Foundation {progs.get('foundation', 0)}, бакалавриат {progs.get('bachelor', 0)}) · "
+        f"городов с расходами: {u.get('cities_with_costs')} из {u.get('cities')} · в очереди: {u.get('queue_pending')}, не нашлись: {u.get('queue_failed')}\n"
+        f"🔎 Tavily в этом месяце: {u.get('tavily_month')} из {u.get('tavily_limit')}"
+    )
+
+
+def tavily_alert(state, local_now):
+    """Сигнал в Telegram при 80 % и 95 % месячного лимита Tavily — один раз за месяц на каждый порог."""
+    stats, err = get_stats(1)
+    u = (stats or {}).get("uni_db") or {}
+    used, limit = u.get("tavily_month") or 0, u.get("tavily_limit") or 1000
+    month = local_now.strftime("%Y-%m")
+    for lvl in (95, 80):
+        if used >= limit * lvl / 100:
+            if state.get(f"tavily{lvl}") != month:
+                extra = ("Заполнение базы вузов остановлено до следующего месяца; поиск на сайте работает из кэша."
+                         if lvl == 95 else "Заполнение базы замедлится, чтобы осталось на поиск на сайте.")
+                if tg(f"⚠️ Tavily: использовано {used} из {limit} кредитов ({used * 100 // limit} %) за {month}. {extra}"):
+                    state[f"tavily{lvl}"] = month
+                    state["tavily80"] = month
+            break
 
 
 # ---------------------------------------------------------------- main
@@ -287,6 +319,11 @@ def main():
     daily = (env("DEEP_RUN") == "1" or local_now.hour >= DEEP_HOUR) and state.get("report_day") != today
     deep = daily or force_summary
     reported = False   # в этом запуске ушёл ежедневный отчёт — он и есть сообщение о проблеме
+
+    try:
+        tavily_alert(state, local_now)
+    except Exception as e:  # сигнал о лимите не должен ломать мониторинг
+        print("tavily alert:", e)
 
     fails, info = [], []
     check_site(fails, info)
