@@ -961,7 +961,8 @@
     method: "POST",
     body: JSON.stringify({
       categories: finalData.categories || {},
-      summary: finalData.summary || ""
+      summary: finalData.summary || "",
+      answers: finalData.answers || null
     })
   });
 

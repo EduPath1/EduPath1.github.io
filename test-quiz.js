@@ -306,7 +306,9 @@
     $("loadingError").innerHTML = "";
     startLoading();
     try {
-      const data = await callMatch(payload());
+      const sent = payload();
+      const data = await callMatch(sent);
+      state.answersSnapshot = sent;
       clearInterval(state.loadingTimer);
       state.result = { categories: data.categories || {}, degree: data.degree || degree(), cit: data.citizenship || payload().citizenship };
       state.remaining = typeof data.remainingToday === "number" ? data.remainingToday : null;
@@ -424,7 +426,7 @@
     let ok = false;
     for (let attempt = 0; attempt < 3 && !ok; attempt++) {
       try {
-        const res = await window.EduAuth.saveTestResult({ categories: cats, summary: UI().cvText });
+        const res = await window.EduAuth.saveTestResult({ categories: cats, summary: UI().cvText, answers: state.answersSnapshot || null })   // ответы идут только в приватную таблицу, на сайте не показываются;
         ok = res && typeof res === "object" ? res.ok !== false : res !== false;
         if (!ok) state.saveError = (res && res.error) || "";
       } catch (e) { state.saveError = e.message || ""; }
@@ -448,7 +450,7 @@
       else if (a === "retry-submit") submit();
       else if (a === "to-answers") { showScreen("screenQuiz"); renderQuestion(); }
       else if (a === "retry-save") saveResult();
-      else if (a === "restart") { state.result = null; state.saveStatus = null; clearDraft(); showScreen("screenIntro"); renderIntro(); }
+      else if (a === "restart") { state.result = null; state.answersSnapshot = null; state.saveStatus = null; clearDraft(); showScreen("screenIntro"); renderIntro(); }
       return;
     }
     if (e.target.closest("a")) return;

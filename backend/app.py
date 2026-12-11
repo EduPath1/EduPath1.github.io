@@ -712,14 +712,45 @@ def save_test(user, client):
         return jsonify({"error": "Результат теста слишком большой"}), 413
 
     try:
-        client.table("test_results").insert({
+        inserted = client.table("test_results").insert({
             "user_id": user.id,
             "categories": categories,
             "summary": summary
         }).execute()
-        return jsonify({"ok": True})
     except Exception as e:
         return db_error("POST /api/tests", e)
+
+    # Ответы на вопросы — в приватную таблицу test_answers.
+    # Пользователь может только записать их (RLS), прочитать — нельзя:
+    # они видны только в дашборде Supabase. На сайте не показываются.
+    _save_test_answers(client, user.id, inserted, data.get("answers"))
+    return jsonify({"ok": True})
+
+
+def _save_test_answers(client, user_id, inserted, raw):
+    """Ошибка здесь не должна ломать сохранение результата — только пишем в лог."""
+    if not isinstance(raw, dict):
+        return
+    answers = raw.get("answers")
+    if not isinstance(answers, dict) or not answers:
+        return
+    try:
+        if len(json.dumps(answers, ensure_ascii=False)) > 20000:
+            print("POST /api/tests: answers too large, skipped")
+            return
+        test_id = (inserted.data or [{}])[0].get("id")
+        if not test_id:
+            return
+        client.table("test_answers").insert({
+            "test_id": test_id,
+            "user_id": user_id,
+            "degree": str(raw.get("degree") or "")[:20] or None,
+            "citizenship": str(raw.get("citizenship") or "")[:5] or None,
+            "lang": str(raw.get("lang") or "")[:5] or None,
+            "answers": answers,
+        }, returning="minimal").execute()
+    except Exception as e:
+        print("POST /api/tests: answers not saved:", e)
 
 
 # ============================================================
