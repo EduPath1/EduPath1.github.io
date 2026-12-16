@@ -42,7 +42,7 @@
     { id: "prev_degree", type: "text", show: d => d === "master" || d === "phd" },
     { id: "eng_cert", type: "cert", opts: ["ielts", "toefl", "duolingo", "cambridge", "none"] },
     { id: "eng_plan", type: "single", opts: ["low", "mid", "high", "no"], show: (d, a) => a.eng_cert && a.eng_cert.v === "none" },
-    { id: "exams", type: "exams" },
+    { id: "exams", type: "exams", show: d => d !== "foundation" },   // для Foundation не спрашиваем: аттестат дублирует средний балл
     { id: "budget", type: "single", opts: ["b0", "b5", "b15", "b30", "b30p"], show: notPhd },
     { id: "grant", type: "single", opts: ["full", "partial", "self"], show: notPhd },
     { id: "phd_funding", type: "single", opts: ["funded", "partial", "self"], show: d => d === "phd" },
